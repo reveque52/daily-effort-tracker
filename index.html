@@ -23,7 +23,7 @@
     <script src="vendor/supabase.js?v=2.112.2" defer></script>
     <script src="auth-validation.js?v=20260818-2" defer></script>
     <script src="supabase-cloud.js?v=20260818-2" defer></script>
-    <script src="app.js?v=20261130-2" defer></script>
+    <script src="app.js?v=20261130-3" defer></script>
   </head>
   <body class="auth-required">
     <section id="loginScreen" class="login-screen" aria-labelledby="loginScreenTitle">
@@ -628,7 +628,7 @@
                 <div id="timesheetPersonOptions" class="jira-picker-options task-assignee-options" role="listbox" aria-label="Timesheet kişileri"></div>
               </div>
             </div>
-            <label class="filter-control"><span>Görünüm</span><select id="timesheetPeriod"><option value="week">Haftalık</option><option value="month" selected>Aylık</option><option value="custom">Tarih aralığı</option></select></label>
+            <label class="filter-control"><span>Görünüm</span><select id="timesheetPeriod"><option value="week">Haftalık</option><option value="month" selected>Aylık</option><option value="last30">Son 30 gün</option><option value="custom">Tarih aralığı</option></select></label>
             <label class="filter-control"><span>Satır yapısı</span><select id="timesheetGrouping"><option value="jira" selected>JIRA maddesine göre</option><option value="day">Güne göre (birleşik)</option></select></label>
             <label class="filter-control timesheet-jira-filter-control"><span>JIRA maddesi</span><select id="timesheetJiraFilter"><option value="__all__">Tüm JIRA maddeleri</option></select></label>
             <div id="timesheetPeriodNavigation" class="period-navigation"><button id="timesheetPrevious" class="icon-button" type="button" aria-label="Önceki dönem">‹</button><label class="filter-control"><span>Referans tarihi</span><input id="timesheetReferenceDate" type="date"></label><button id="timesheetNext" class="icon-button" type="button" aria-label="Sonraki dönem">›</button></div>

@@ -503,6 +503,17 @@ assert.match(html, /driveSettingsSummary[\s\S]*editDriveSettings[\s\S]*driveSett
 assert.match(app, /editDriveSettings"\)\.addEventListener[\s\S]*setDriveSettingsEditing\(true\)[\s\S]*cancelDriveSettings/, "Kayıtlı Drive ayarı yalnızca kullanıcı düzenlemek istediğinde açılmalı");
 assert.match(html, /value="week"[\s\S]*value="month"[\s\S]*value="custom"/, "Timesheet dönem seçenekleri eksik");
 assert.match(app, /getTimesheetRange/, "Timesheet tarih aralığı hesaplaması eksik");
+assert.match(html, /<option value="last30">Son 30 gün<\/option>/, "Timesheet Son 30 gün seçeneği eksik");
+const timesheetRangeSource = app.slice(app.indexOf("function getTimesheetRange"), app.indexOf("function renderTimesheetPersonOptions"));
+const { getTimesheetRange } = vm.runInNewContext(`${timesheetRangeSource}\n({ getTimesheetRange });`, {
+  $: (selector) => ({ value: selector === "#timesheetPeriod" ? "last30" : "2028-01-01" }),
+  isoToday: () => "2028-03-15",
+  parseDate: (value) => new Date(`${value}T12:00:00Z`),
+  addDays: (date, days) => new Date(date.getTime() + days * 86400000)
+});
+const last30Range = getTimesheetRange();
+assert.equal(last30Range.start.toISOString().slice(0, 10), "2028-02-15");
+assert.equal(last30Range.end.toISOString().slice(0, 10), "2028-03-15", "Son 30 gün referans tarihinden bağımsız olarak bugün bitmeli");
 assert.match(html, /id="timesheetJiraFilter"[\s\S]*Tüm JIRA maddeleri/, "Timesheet JIRA maddesi filtresi eksik");
 assert.match(app, /function populateTimesheetJiraFilter[\s\S]*function timesheetEntryMatchesJiraFilter[\s\S]*timesheetJiraFilter/, "Timesheet JIRA filtresi seçenekleri ve kayıt süzme akışı eksik");
 assert.match(app, /includeWeekends/, "Hafta sonu filtresi eksik");
