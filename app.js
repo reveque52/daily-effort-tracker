@@ -4547,6 +4547,10 @@
 
   function getTimesheetRange() {
     const period = $("#timesheetPeriod").value;
+    if (period === "last30") {
+      const end = parseDate(isoToday());
+      return { start: addDays(end, -29), end, period };
+    }
     const reference = parseDate($("#timesheetReferenceDate").value || isoToday());
     if (period === "week") {
       const mondayOffset = (reference.getDay() + 6) % 7;
@@ -6598,8 +6602,9 @@
   });
 
   function updateTimesheetControls() {
-    const custom = $("#timesheetPeriod").value === "custom";
-    $("#timesheetPeriodNavigation").classList.toggle("hidden", custom);
+    const period = $("#timesheetPeriod").value;
+    const custom = period === "custom";
+    $("#timesheetPeriodNavigation").classList.toggle("hidden", custom || period === "last30");
     $("#timesheetStartField").classList.toggle("hidden", !custom);
     $("#timesheetEndField").classList.toggle("hidden", !custom);
     refreshTimesheetPersonEfforts();
