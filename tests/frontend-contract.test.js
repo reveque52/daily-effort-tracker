@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 
 const root = path.join(__dirname, "..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
@@ -239,6 +240,47 @@ assert.match(app, /function normalizeJiraSearch[\s\S]*toLocaleLowerCase\("tr-TR"
 assert.match(app, /function jiraMatchesSearch[\s\S]*item\.name[\s\S]*item\.description[\s\S]*item\.assignee[\s\S]*item\.status/, "Efor JIRA araması Key, Summary, kişi ve durum alanlarını filtrelemeli");
 assert.match(app, /jiraItemSearchInput"\)\.addEventListener\("input"[\s\S]*scheduleIntegratedJiraSearch\("main"\)/, "Efor JIRA seçenekleri kullanıcı yazarken anlık filtrelenmeli");
 assert.match(app, /function renderIntegratedJiraOptionList[\s\S]*jira-picker-option[\s\S]*aria-selected/, "Filtrelenen ve canlı JIRA maddeleri açılır listede seçilebilir gösterilmeli");
+const jiraPickerSource = app.slice(app.indexOf("function normalizeJiraSearch"), app.indexOf("function effortJiraPickerConfig"));
+const jiraPickerItems = Array.from({ length: 12 }, (_, index) => ({
+  id: `ticket-${index + 1}`, name: `JIRA-${index + 1}`, description: `Örnek ticket ${index + 1}`
+}));
+const jiraPickerEntries = jiraPickerItems.map(({ id }, index) => ({
+  jiraId: id,
+  date: "2026-01-01",
+  createdAt: `2026-11-29T11:59:${40 + index}.000Z`
+}));
+jiraPickerEntries[10].createdAt = "2026-11-29T14:59:59.000+0300";
+jiraPickerEntries[10].date = "2026-11-30";
+jiraPickerEntries[10].updatedAt = "2026-11-30T21:00:00.000Z";
+jiraPickerEntries[11].createdAt = "2026-11-29T12:00:00.000Z";
+jiraPickerEntries.push(
+  { jiraId: "ticket-12", date: "2026-01-02", createdAt: "2026-01-02T11:00:00.000Z" },
+  { jiraId: "ticket-1", date: "2026-11-30", createdAt: "2026-10-01T12:00:00.000Z" },
+  { jiraId: "dummy", date: "2026-11-30", createdAt: "2026-11-30T12:00:00.000Z" },
+  { jiraId: "deleted", date: "2026-11-30", createdAt: "2026-11-30T12:00:01.000Z" }
+);
+const pickerSelect = { value: "", replaceChildren(...options) { this.options = options; } };
+const { populateJiraSelect } = vm.runInNewContext(`${jiraPickerSource}\n({ populateJiraSelect });`, {
+  window: { JiraStore: { list: () => jiraPickerItems } },
+  document: { createElement: () => ({ dataset: {} }) },
+  DUMMY_JIRA: { id: "dummy", name: "JIRA-YOK", description: "JIRA atanmamış" },
+  readEntries: () => jiraPickerEntries,
+  isoToday: () => "2026-11-30",
+  parseDate: (value) => new Date(`${value}T12:00:00Z`),
+  addDays: (date, days) => new Date(date.getTime() + days * 86400000),
+  isoFromDate: (date) => date.toISOString().slice(0, 10)
+});
+populateJiraSelect(pickerSelect);
+assert.deepEqual(
+  pickerSelect.options.slice(0, 10).map((option) => [option.value, option.dataset.recommendation]),
+  Array.from({ length: 10 }, (_, index) => [`ticket-${12 - index}`, "recent"]),
+  "En son oluşturulan on farklı JIRA eforu tarih, saat ve saniyeye göre sıralanmalı"
+);
+assert.equal(pickerSelect.value, "dummy", "Öneri sıralaması varsayılan JIRA seçimini değiştirmemeli");
+assert.equal(pickerSelect.options.find((option) => option.value === "ticket-1").dataset.recommendation, "frequent");
+populateJiraSelect(pickerSelect, false, "jira-1", "ticket-2");
+assert.equal(pickerSelect.value, "ticket-2", "Arama sırasında seçili JIRA korunmalı");
+assert.deepEqual(pickerSelect.options.slice(1).map((option) => option.value), ["ticket-12", "ticket-11", "ticket-10", "ticket-1"]);
 assert.match(app, /function setIntegratedJiraPickerOpen[\s\S]*aria-expanded[\s\S]*dropdown\.classList\.toggle[\s\S]*function setEffortJiraPickerOpen/, "JIRA açılır listelerinin açık-kapalı durumu yönetilmeli");
 assert.match(html, /id="modalJiraPicker"[\s\S]*id="modalJiraSearchInput"[\s\S]*id="modalJiraOptionList"[\s\S]*id="modalJiraInput"/, "Timesheet efor penceresinde aramalı JIRA seçici bulunmalı");
 assert.match(app, /async function searchIntegratedJiraIssues[\s\S]*search\.length < 2[\s\S]*JiraCloudClient\.searchIssues/, "Efor JIRA seçicileri iki karakterden sonra canlı JIRA önerisi aramalı");
