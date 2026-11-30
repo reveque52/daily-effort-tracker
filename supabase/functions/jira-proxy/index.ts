@@ -327,8 +327,15 @@ Deno.serve(async (req: Request) => {
     const worklogMatch = requestUrl.pathname.match(/^\/worklogs(?:\/([^/]+))?$/);
     if (worklogMatch && method === "GET" && !worklogMatch[1]) {
       const range = worklogRange(requestUrl.searchParams.get("from"), requestUrl.searchParams.get("to"));
-      const account = await jiraFetch(credentials, "/rest/api/3/myself");
-      const jql = `worklogAuthor = currentUser() AND worklogDate >= "${range.from}" AND worklogDate <= "${range.to}" ORDER BY updated DESC`;
+      const requestedAuthor = requestUrl.searchParams.get("authorAccountId");
+      if (requestedAuthor !== null && !/^[A-Za-z0-9:_-]{1,128}$/.test(requestedAuthor)) {
+        throw new HttpError("JIRA hesap kimliği geçersiz.");
+      }
+      const account = requestedAuthor === null ? await jiraFetch(credentials, "/rest/api/3/myself") : null;
+      const authorAccountId = requestedAuthor ?? String(account?.accountId || "");
+      if (!authorAccountId) throw new HttpError("Bağlı JIRA hesabının kimliği alınamadı.", 502);
+      const authorJql = requestedAuthor === null ? "currentUser()" : `"${requestedAuthor}"`;
+      const jql = `worklogAuthor = ${authorJql} AND worklogDate >= "${range.from}" AND worklogDate <= "${range.to}" ORDER BY updated DESC`;
       const issues: any[] = [];
       let nextPageToken = "";
       for (let page = 0; page < 20; page += 1) {
@@ -351,7 +358,7 @@ Deno.serve(async (req: Request) => {
             startAt += rows.length;
             rows.forEach((row: any) => {
               const mapped = mapWorklog(row, issue, credentials.baseUrl);
-              if (mapped.authorAccountId === account.accountId && mapped.date >= range.from && mapped.date <= range.to && mapped.worklogId) found.push(mapped);
+              if (mapped.authorAccountId === authorAccountId && mapped.date >= range.from && mapped.date <= range.to && mapped.worklogId) found.push(mapped);
             });
             if (!rows.length) break;
           }
@@ -360,7 +367,15 @@ Deno.serve(async (req: Request) => {
         worklogs.forEach((rows) => imported.push(...rows));
       }
       const items = Array.from(new Map(imported.map((item) => [item.worklogId, item])).values()).sort((a: any, b: any) => a.date.localeCompare(b.date) || a.issueKey.localeCompare(b.issueKey, "en", { numeric: true }));
-      return json({ items, issues: Array.from(new Map(issues.map((issue) => [issue.key, mapIssue(issue, credentials.baseUrl)])).values()), account: { accountId: account.accountId || "", displayName: account.displayName || credentials.email }, from: range.from, to: range.to });
+      return json({
+        items,
+        ...(account ? {
+          issues: Array.from(new Map(issues.map((issue) => [issue.key, mapIssue(issue, credentials.baseUrl)])).values()),
+          account: { accountId: authorAccountId, displayName: account.displayName || credentials.email },
+        } : { authorAccountId }),
+        from: range.from,
+        to: range.to,
+      });
     }
 
     if (worklogMatch && ["POST", "PUT", "DELETE"].includes(method)) {

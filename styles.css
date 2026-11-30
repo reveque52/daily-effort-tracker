@@ -1080,6 +1080,10 @@ input[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--
 .timesheet-filters { display: flex; align-items: end; gap: .75rem; padding: .9rem 1.3rem; border-bottom: 1px solid var(--line); background: #fafbfe; flex-wrap: wrap; }
 .timesheet-jira-filter-control { min-width: min(320px, 100%); flex: 1 1 260px; }
 .timesheet-jira-filter-control select { max-width: 440px; text-overflow: ellipsis; }
+.timesheet-person-filter { min-width: min(220px, 100%); }
+.timesheet-person-filter .jira-picker-trigger { min-height: 37px; padding: .48rem .65rem; }
+.timesheet-person-filter .jira-picker-count.is-error { color: var(--danger); }
+#timesheetPersonValue { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .timesheet-jira-sync-message { min-height: 1.1rem; margin: 0; padding: .6rem 1.3rem 0; color: var(--muted); font-size: .73rem; }
 .timesheet-jira-sync-message.is-success { color: #137052; font-weight: 750; }
 .timesheet-jira-sync-message.is-error { color: var(--danger); font-weight: 750; }
@@ -1130,6 +1134,7 @@ input[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--
 #timesheetTable .timesheet-additional-effort-button { display: grid; min-height: 30px; place-items: center; border: 1px solid var(--line); border-radius: 6px; padding: 0; color: var(--brand); background: var(--surface); font-size: .9rem; font-weight: 900; }
 #timesheetTable .timesheet-additional-effort-button:hover, #timesheetTable .timesheet-additional-effort-button:focus-visible { border-color: var(--brand); color: #fff; background: var(--brand); outline: none; }
 #timesheetTable .timesheet-effort-hours { white-space: nowrap; }
+#timesheetTable .timesheet-readonly-hours { display: inline-block; border-radius: 6px; padding: .3rem .45rem; color: var(--ink); background: var(--brand-soft); }
 #timesheetTable .timesheet-jira-sync-summary { display: inline-flex; align-items: center; gap: .12rem; pointer-events: none; }
 #timesheetTable .timesheet-jira-status { display: inline-grid; min-width: 16px; height: 16px; padding: 0 .15rem; place-items: center; border-radius: 999px; color: #fff; background: #d29b19; font-size: .56rem; font-weight: 950; line-height: 1; }
 #timesheetTable .timesheet-jira-status[data-status="synced"] { background: #1f9d74; box-shadow: 0 0 0 2px rgba(31,157,116,.14); }
@@ -1946,7 +1951,7 @@ table thead th,
   .timesheet-heading-actions .timesheet-total { text-align: left; }
   .timesheet-filters { display: grid; grid-template-columns: 1fr 1fr; padding: .8rem; }
   .period-navigation, .weekend-toggle { grid-column: 1 / -1; }
-  .timesheet-jira-filter-control { min-width: 0; grid-column: 1 / -1; }
+  .timesheet-jira-filter-control, .timesheet-person-filter { min-width: 0; grid-column: 1 / -1; }
   .timesheet-jira-filter-control select { max-width: none; }
   .timesheet-expand-controls { grid-column: 1 / -1; }
   .period-navigation .filter-control { flex: 1; }

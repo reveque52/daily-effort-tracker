@@ -116,6 +116,15 @@
     return request(`/worklogs?${params}`, { method: "GET" });
   }
 
+  async function getUserWorklogs(authorAccountId, from, to) {
+    const params = new URLSearchParams({ authorAccountId, from, to });
+    const result = await request(`/worklogs?${params}`, { method: "GET" });
+    if (result?.authorAccountId !== authorAccountId || !Array.isArray(result.items)) {
+      throw new Error("JIRA servisi kişiye göre efor görüntülemeyi desteklemiyor. Servisin güncellenmesi gerekiyor.");
+    }
+    return result.items.filter((item) => item?.authorAccountId === authorAccountId);
+  }
+
   function createWorklog(entry, issueKey) {
     return request("/worklogs", {
       method: "POST",
@@ -137,5 +146,5 @@
     });
   }
 
-  global.JiraCloudClient = Object.freeze({ getEndpoint, setEndpoint, usesSupabase, health, getOAuthStatus, getOAuthStartUrl, signInWithJira, signOutFromJira, getCredentialStatus, saveCredentials, removeCredentials, syncUsers, searchUsers, syncIssues, searchIssues, getIssue, transitionIssue, syncWorklogs, createWorklog, updateWorklog, deleteWorklog });
+  global.JiraCloudClient = Object.freeze({ getEndpoint, setEndpoint, usesSupabase, health, getOAuthStatus, getOAuthStartUrl, signInWithJira, signOutFromJira, getCredentialStatus, saveCredentials, removeCredentials, syncUsers, searchUsers, syncIssues, searchIssues, getIssue, transitionIssue, syncWorklogs, getUserWorklogs, createWorklog, updateWorklog, deleteWorklog });
 })(window);

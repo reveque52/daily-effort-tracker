@@ -660,8 +660,15 @@ function createAssistantServer(options = {}) {
       if (request.method === "GET" && !worklogId) {
         try {
           const range = normalizeJiraWorklogRange(requestUrl.searchParams.get("from"), requestUrl.searchParams.get("to"));
-          const account = await requestJiraFetch("/rest/api/3/myself");
-          const jql = `worklogAuthor = currentUser() AND worklogDate >= "${range.from}" AND worklogDate <= "${range.to}" ORDER BY updated DESC`;
+          const requestedAuthor = requestUrl.searchParams.get("authorAccountId");
+          if (requestedAuthor !== null && !/^[A-Za-z0-9:_-]{1,128}$/.test(requestedAuthor)) {
+            throw Object.assign(new Error("JIRA hesap kimliği geçersiz."), { status: 400 });
+          }
+          const account = requestedAuthor === null ? await requestJiraFetch("/rest/api/3/myself") : null;
+          const authorAccountId = requestedAuthor ?? String(account?.accountId || "");
+          if (!authorAccountId) throw Object.assign(new Error("Bağlı JIRA hesabının kimliği alınamadı."), { status: 502 });
+          const authorJql = requestedAuthor === null ? "currentUser()" : `"${requestedAuthor}"`;
+          const jql = `worklogAuthor = ${authorJql} AND worklogDate >= "${range.from}" AND worklogDate <= "${range.to}" ORDER BY updated DESC`;
           const issues = [];
           let nextPageToken = "";
           let issuePageCount = 0;
@@ -701,7 +708,7 @@ function createAssistantServer(options = {}) {
                 startAt += worklogs.length;
                 worklogs.forEach((worklog) => {
                   const mapped = mapJiraWorklog(worklog, issue, activeJiraBaseUrl);
-                  if (mapped.authorAccountId === account.accountId && mapped.date >= range.from && mapped.date <= range.to && mapped.worklogId) issueWorklogs.push(mapped);
+                  if (mapped.authorAccountId === authorAccountId && mapped.date >= range.from && mapped.date <= range.to && mapped.worklogId) issueWorklogs.push(mapped);
                 });
                 if (!worklogs.length) break;
               }
@@ -714,8 +721,10 @@ function createAssistantServer(options = {}) {
             .sort((a, b) => a.date.localeCompare(b.date) || a.issueKey.localeCompare(b.issueKey, "en", { numeric: true }));
           return jsonResponse(response, 200, {
             items: uniqueItems,
-            issues: Array.from(new Map(issues.map((issue) => [issue.key, mapJiraIssue(issue, activeJiraBaseUrl)])).values()),
-            account: { accountId: account.accountId || "", displayName: account.displayName || jiraEmail },
+            ...(account ? {
+              issues: Array.from(new Map(issues.map((issue) => [issue.key, mapJiraIssue(issue, activeJiraBaseUrl)])).values()),
+              account: { accountId: authorAccountId, displayName: account.displayName || jiraEmail }
+            } : { authorAccountId }),
             from: range.from,
             to: range.to
           }, corsHeaders);
