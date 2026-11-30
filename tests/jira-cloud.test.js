@@ -164,6 +164,26 @@ function close(server) {
     const importSearchCall = upstreamCalls.filter((call) => call.url.endsWith("/search/jql")).at(-1);
     assert.match(JSON.parse(importSearchCall.options.body).jql, /worklogAuthor = currentUser\(\).*worklogDate >= "2026-08-01".*worklogDate <= "2026-08-31"/);
 
+    const period = "from=2026-08-01&to=2026-08-31";
+    const callsBeforePerson = upstreamCalls.length;
+    const personResponse = await fetch(`${baseUrl}/api/jira/worklogs?${period}&authorAccountId=another-account`);
+    assert.equal(personResponse.status, 200);
+    assert.equal(personResponse.headers.get("cache-control"), "no-store");
+    const personWorklogs = await personResponse.json();
+    assert.equal(personWorklogs.authorAccountId, "another-account");
+    assert.deepEqual(personWorklogs.items.map(({ worklogId, hours, authorAccountId, issue }) => [worklogId, hours, authorAccountId, issue.name]), [
+      ["602", 1, "another-account", "DIP-43"]
+    ]);
+    const personCalls = upstreamCalls.slice(callsBeforePerson);
+    assert.equal(personCalls.length, 2);
+    assert.equal(JSON.parse(personCalls[0].options.body).jql, 'worklogAuthor = "another-account" AND worklogDate >= "2026-08-01" AND worklogDate <= "2026-08-31" ORDER BY updated DESC');
+    assert.equal(new URL(personCalls[1].url).pathname, "/rest/api/3/issue/DIP-43/worklog");
+
+    const callsBeforeInvalid = upstreamCalls.length;
+    const invalidAuthor = await fetch(`${baseUrl}/api/jira/worklogs?${period}&authorAccountId=${encodeURIComponent('x" OR project = DIP')}`);
+    assert.equal(invalidAuthor.status, 400);
+    assert.equal(upstreamCalls.length, callsBeforeInvalid);
+
     const worklogBody = { issueKey: "DIP-43", date: "2026-08-07", hours: 2, description: "Hazırlık" };
     const created = await fetch(`${baseUrl}/api/jira/worklogs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(worklogBody) }).then((response) => response.json());
     assert.equal(created.worklogId, "501");

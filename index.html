@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="Günlük çalışma eforlarını kaydedin ve takip edin.">
     <title>Günlük Efor Takibi</title>
-    <link rel="stylesheet" href="styles.css?v=20261113-1">
+    <link rel="stylesheet" href="styles.css?v=20261130-1">
     <script src="https://accounts.google.com/gsi/client" async defer></script>
     <script src="cloud-data-runtime.js?v=20260811-1" defer></script>
     <script src="data-store.js?v=20260811-1" defer></script>
@@ -14,7 +14,7 @@
     <script src="jira-store.js?v=20260811-1" defer></script>
     <script src="reminders-store.js?v=20260921-1" defer></script>
     <script src="ai-assistant.js?v=20260811-1" defer></script>
-    <script src="jira-cloud.js?v=20260811-2" defer></script>
+    <script src="jira-cloud.js?v=20261130-1" defer></script>
     <script src="drive-sync.js?v=20260811-1" defer></script>
     <script src="vendor/msal-browser.min.js?v=5.18.0" defer></script>
     <script src="outlook-calendar.js?v=20260811-1" defer></script>
@@ -23,7 +23,7 @@
     <script src="vendor/supabase.js?v=2.112.2" defer></script>
     <script src="auth-validation.js?v=20260818-2" defer></script>
     <script src="supabase-cloud.js?v=20260818-2" defer></script>
-    <script src="app.js?v=20261113-1" defer></script>
+    <script src="app.js?v=20261130-1" defer></script>
   </head>
   <body class="auth-required">
     <section id="loginScreen" class="login-screen" aria-labelledby="loginScreenTitle">
@@ -612,10 +612,22 @@
             <div class="timesheet-heading-actions">
               <button id="addTimesheetEffort" class="button primary" type="button">+ Efor ekle</button>
               <button id="syncJiraWorklogs" class="button secondary" type="button">JIRA eforlarını getir</button>
+              <button id="refreshTimesheetPersonEfforts" class="button secondary hidden" type="button">JIRA’dan yenile</button>
               <div class="timesheet-total"><span>Görünen toplam</span><strong id="timesheetTotalHours">0 sa</strong></div>
             </div>
           </div>
           <div class="timesheet-filters">
+            <div id="timesheetPersonPicker" class="filter-control task-assignee-picker timesheet-person-filter">
+              <span id="timesheetPersonLabel">Kişi</span>
+              <button id="timesheetPersonButton" class="jira-picker-trigger task-assignee-picker-trigger" type="button" aria-labelledby="timesheetPersonLabel timesheetPersonValue" aria-expanded="false" aria-controls="timesheetPersonDropdown">
+                <span id="timesheetPersonValue">Benim eforlarım</span><span aria-hidden="true">⌄</span>
+              </button>
+              <div id="timesheetPersonDropdown" class="jira-picker-dropdown task-assignee-picker-dropdown hidden">
+                <input id="timesheetPersonSearch" type="search" autocomplete="off" placeholder="JIRA kullanıcısı ara…" aria-label="Efor sahibini JIRA’da ara" aria-controls="timesheetPersonOptions">
+                <div id="timesheetPersonSearchStatus" class="jira-picker-count" role="status"></div>
+                <div id="timesheetPersonOptions" class="jira-picker-options task-assignee-options" role="listbox" aria-label="Timesheet kişileri"></div>
+              </div>
+            </div>
             <label class="filter-control"><span>Görünüm</span><select id="timesheetPeriod"><option value="week">Haftalık</option><option value="month" selected>Aylık</option><option value="custom">Tarih aralığı</option></select></label>
             <label class="filter-control"><span>Satır yapısı</span><select id="timesheetGrouping"><option value="jira" selected>JIRA maddesine göre</option><option value="day">Güne göre (birleşik)</option></select></label>
             <label class="filter-control timesheet-jira-filter-control"><span>JIRA maddesi</span><select id="timesheetJiraFilter"><option value="__all__">Tüm JIRA maddeleri</option></select></label>
@@ -626,6 +638,7 @@
             <label class="weekend-toggle timesheet-effort-days-toggle"><input id="onlyEffortDays" type="checkbox"><span>Sadece efor olan günleri göster</span></label>
           </div>
           <p id="timesheetJiraSyncStatus" class="timesheet-jira-sync-message" role="status" aria-live="polite">Seçili tarih aralığındaki kendi JIRA worklog kayıtlarınızı içe aktarabilirsiniz.</p>
+          <p id="timesheetPersonStatus" class="timesheet-jira-sync-message hidden" role="status"></p>
           <div class="timesheet-period-summary"><strong id="timesheetPeriodLabel"></strong><span id="timesheetDayCount"></span></div>
           <div class="timesheet-scroll">
             <table id="timesheetTable">

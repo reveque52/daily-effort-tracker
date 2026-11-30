@@ -74,6 +74,7 @@ const requiredIds = [
   "taskDetailDescription", "taskDetailParentItem", "taskDetailAssignee", "taskDetailType", "taskDetailPriority", "taskDetailPlan", "taskDetailSubtaskList", "taskDetailSubtaskCount", "addSubtaskButton", "taskTypeFilter", "taskStatusFilter", "taskFilterEmpty", "reviseTaskButton", "backToTaskReport", "taskReportCount", "taskReportTableWrap",
   "timesheetView", "timesheetPeriod", "timesheetReferenceDate", "timesheetStartDate",
   "timesheetEndDate", "includeWeekends", "onlyEffortDays", "timesheetJiraFilter", "addTimesheetEffort", "syncJiraWorklogs", "timesheetJiraSyncStatus", "timesheetTable", "timesheetTotalHours",
+  "timesheetPersonPicker", "timesheetPersonSearch", "timesheetPersonOptions", "timesheetPersonStatus", "refreshTimesheetPersonEfforts",
   "timesheetGrouping",
   "jiraItemPicker", "jiraItemPickerButton", "jiraItemPickerValue", "jiraItemPickerDropdown", "jiraItemSearchInput", "jiraItemSearchCount", "jiraItemOptionList", "jiraItemInput", "jiraView", "jiraForm", "jiraNameInput", "jiraSubmitButton", "jiraSubmitLabel",
   "jiraList", "jiraTemplate", "jiraHtmlImport",
@@ -279,7 +280,14 @@ assert.match(html, /id="jiraForm"[\s\S]*id="jiraNameInput"[^>]*pattern="\[A-Za-z
 assert.doesNotMatch(html, /id="jira(?:Description|Url|IssueType|Assignee|Reporter|Priority|Status|Resolution|Created|Updated|DueDate)Input"/, "JIRA formunda elle doldurulan detay alanları bulunmamalı");
 assert.match(aiServer, /\/rest\/api\/3\/issue\/\$\{encodeURIComponent\(issueKey\)\}\/worklog/, "Backend JIRA worklog API'sine bağlanmalı");
 assert.match(aiServer, /jiraTransitionMatch[\s\S]*\/transitions[\s\S]*transition:\s*\{\s*id:[\s\S]*mapJiraIssue/, "Backend hedef statüye uygun JIRA transition işlemini uygulamalı");
-assert.match(aiServer, /worklogAuthor = currentUser\(\)[\s\S]*startedAfter[\s\S]*mapped\.authorAccountId === account\.accountId/, "Backend seçili tarih aralığında yalnızca oturum kullanıcısının JIRA workloglarını almalı");
+for (const proxy of [aiServer, jiraEdgeFunction]) {
+  assert.match(proxy, /get\("authorAccountId"\)[\s\S]*"currentUser\(\)"[\s\S]*worklogAuthor = \$\{authorJql\}[\s\S]*startedAfter[\s\S]*mapped\.authorAccountId === authorAccountId/, "JIRA sorgusu varsayılan olarak bağlı hesabın, kişi seçildiğinde seçilen yazarın workloglarını almalı");
+}
+const personWorklogBlock = app.slice(app.indexOf("async function refreshTimesheetPersonEfforts"), app.indexOf("function populateTimesheetJiraFilter"));
+assert.match(personWorklogBlock, /JiraCloudClient\.getUserWorklogs\(person\.jiraAccountId, from, to\)/, "Kişi eforları JIRA servisinden anlık alınmalı");
+assert.doesNotMatch(personWorklogBlock, /mergeAll|mergeJiraWorklogs|CloudDataRuntime|SupabaseCloud|backupAndReport/, "Başka kişilerin eforları uygulama kayıtlarına eklenmemeli");
+assert.match(app, /const sourceEntries = readOnly \? timesheetPersonEntries : readEntries\(\)/, "Benim eforlarım ile salt okunur JIRA eforları ayrı tutulmalı");
+assert.match(app, /if \(readOnly\) \{\s*const effort = tableCell\("span"[\s\S]*?return;\s*\}[\s\S]*?openEffortEditModal/, "Salt okunur hücreler düzenleme veya ekleme düğmesi oluşturmamalı");
 assert.match(jiraCloudClient, /function syncWorklogs\(from, to\)[\s\S]*request\(`\/worklogs\?\$\{params\}`/, "JIRA istemcisi tarih aralığıyla worklog senkronizasyonunu desteklemeli");
 assert.match(app, /function syncTimesheetJiraWorklogs[\s\S]*mergeJiraWorklogs[\s\S]*JIRA’dan alınan eforlar Drive’a gönderildi/, "Timesheet JIRA eforlarını mükerrer oluşturmadan yerel veriye ve Drive yedeğine aktarmalı");
 assert.match(dataStore, /function mergeJiraWorklogs[\s\S]*byWorklogId[\s\S]*conflicts/, "JIRA worklog kimliğiyle mükerrer ve yerel değişiklik çakışmaları yönetilmeli");

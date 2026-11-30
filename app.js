@@ -131,6 +131,12 @@
   let jiraAssigneeFilterSearchRequest = 0;
   let jiraAssigneeFilterSyncRequest = 0;
   let jiraAssigneeFilterRemoteUsers = [];
+  let timesheetPerson = null;
+  let timesheetPersonSearchTimer = 0;
+  let timesheetPersonSearchRequest = 0;
+  let timesheetPersonWorklogRequest = 0;
+  let timesheetPersonEntries = [];
+  let timesheetPersonLoadState = "";
   const effortJiraPickerSearchState = {
     main: { timer: 0, request: 0, remote: [] },
     modal: { timer: 0, request: 0, remote: [] }
@@ -760,6 +766,7 @@
     try {
       window.JiraCloudClient.setEndpoint("supabase:jira-proxy");
       const result = await window.JiraCloudClient.saveCredentials({ baseUrl, email, apiToken });
+      selectTimesheetPerson(null, false);
       $("#jiraCredentialToken").value = "";
       await refreshJiraCredentialStatus();
       await refreshJiraOAuthStatus();
@@ -776,6 +783,7 @@
     setJiraCredentialBusy(true);
     try {
       await window.JiraCloudClient.removeCredentials();
+      selectTimesheetPerson(null, false);
       $("#jiraCredentialEmail").value = "";
       $("#jiraCredentialToken").value = "";
       $("#removeJiraCredentials").classList.add("hidden");
@@ -4538,15 +4546,139 @@
     return { start: parseDate(startValue), end: parseDate(endValue), period };
   }
 
-  function populateTimesheetJiraFilter() {
+  function renderTimesheetPersonOptions(users = [], message = "JIRA’da aramak için en az 2 karakter yazın.", isError = false) {
+    const list = $("#timesheetPersonOptions");
+    list.replaceChildren();
+    const own = document.createElement("button");
+    own.type = "button";
+    own.className = "jira-picker-option task-assignee-unassigned";
+    own.setAttribute("role", "option");
+    own.setAttribute("aria-selected", String(!timesheetPerson));
+    own.textContent = "Benim eforlarım";
+    own.addEventListener("click", () => selectTimesheetPerson(null));
+    list.append(own);
+
+    const seen = new Set([jiraOAuthState?.account?.accountId]);
+    users.forEach((person) => {
+      if (!person?.jiraAccountId || !person.fullName || seen.has(person.jiraAccountId)) return;
+      seen.add(person.jiraAccountId);
+      const option = appendTaskAssigneeOption(list, person, "jira", person.jiraAccountId === timesheetPerson?.jiraAccountId);
+      option.addEventListener("click", () => selectTimesheetPerson(person));
+    });
+    const status = $("#timesheetPersonSearchStatus");
+    status.textContent = message || (list.childElementCount > 1 ? `${list.childElementCount - 1} JIRA kullanıcısı bulundu.` : "Başka bir JIRA kullanıcısı bulunamadı.");
+    status.classList.toggle("is-error", isError);
+  }
+
+  function setTimesheetPersonPickerOpen(open) {
+    $("#timesheetPersonButton").setAttribute("aria-expanded", String(open));
+    $("#timesheetPersonDropdown").classList.toggle("hidden", !open);
+    clearTimeout(timesheetPersonSearchTimer);
+    timesheetPersonSearchRequest += 1;
+    $("#timesheetPersonSearch").value = "";
+    renderTimesheetPersonOptions();
+    if (open) $("#timesheetPersonSearch").focus();
+  }
+
+  function scheduleTimesheetPersonSearch() {
+    clearTimeout(timesheetPersonSearchTimer);
+    const requestId = ++timesheetPersonSearchRequest;
+    const query = $("#timesheetPersonSearch").value.trim();
+    if (query.length < 2) {
+      renderTimesheetPersonOptions();
+      return;
+    }
+    renderTimesheetPersonOptions([], "JIRA’da aranıyor…");
+    timesheetPersonSearchTimer = window.setTimeout(async () => {
+      try {
+        const response = await window.JiraCloudClient.searchUsers(query);
+        if (requestId !== timesheetPersonSearchRequest) return;
+        renderTimesheetPersonOptions(Array.isArray(response.items) ? response.items : [], "");
+      } catch (error) {
+        if (requestId !== timesheetPersonSearchRequest) return;
+        renderTimesheetPersonOptions([], `JIRA kullanıcı araması yapılamadı: ${error.message}`, true);
+      }
+    }, 300);
+  }
+
+  function selectTimesheetPerson(person, focusPicker = true) {
+    if (timesheetPerson?.jiraAccountId !== person?.jiraAccountId) {
+      $("#timesheetJiraFilter").value = TIMESHEET_JIRA_FILTER_ALL;
+    }
+    timesheetPerson = person;
+    $("#timesheetPersonValue").textContent = person?.fullName || "Benim eforlarım";
+    setTimesheetPersonPickerOpen(false);
+    if (focusPicker) $("#timesheetPersonButton").focus();
+    refreshTimesheetPersonEfforts();
+  }
+
+  function setTimesheetPersonStatus(message, state = "") {
+    const status = $("#timesheetPersonStatus");
+    status.textContent = message;
+    status.classList.toggle("is-busy", state === "busy");
+    status.classList.toggle("is-error", state === "error");
+    timesheetPersonLoadState = state;
+  }
+
+  async function refreshTimesheetPersonEfforts() {
+    const requestId = ++timesheetPersonWorklogRequest;
+    const person = timesheetPerson;
+    const range = getTimesheetRange();
+    timesheetPersonEntries = [];
+    $("#refreshTimesheetPersonEfforts").disabled = Boolean(person && !range);
+    setTimesheetPersonStatus("");
+    if (!person || !range) {
+      renderTimesheet();
+      return;
+    }
+
+    $("#refreshTimesheetPersonEfforts").disabled = true;
+    setTimesheetPersonStatus(`${person.fullName} için JIRA eforları alınıyor…`, "busy");
+    renderTimesheet();
+    try {
+      const from = isoFromDate(range.start);
+      const to = isoFromDate(range.end);
+      const worklogs = await window.JiraCloudClient.getUserWorklogs(person.jiraAccountId, from, to);
+      if (requestId !== timesheetPersonWorklogRequest) return;
+
+      timesheetPersonEntries = worklogs.flatMap((worklog) => {
+        const { issueKey, worklogId, date } = worklog;
+        const hours = Number(worklog.hours);
+        if (!issueKey || !worklogId || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < from || date > to || !Number.isFinite(hours) || hours <= 0) return [];
+        return [{
+          id: worklogId,
+          jiraId: issueKey,
+          jiraItem: {
+            id: issueKey,
+            name: issueKey,
+            description: worklog.issue?.description || worklog.summary || issueKey,
+            priority: worklog.issue?.priority || "",
+            url: /^https?:\/\//i.test(worklog.url) ? worklog.url : ""
+          },
+          date,
+          hours,
+          description: worklog.description || ""
+        }];
+      });
+      setTimesheetPersonStatus(`${person.fullName} · JIRA eforları · Salt okunur`);
+    } catch (error) {
+      if (requestId !== timesheetPersonWorklogRequest) return;
+      setTimesheetPersonStatus(`${person.fullName} için JIRA eforları alınamadı: ${error.message}`, "error");
+    }
+    $("#refreshTimesheetPersonEfforts").disabled = false;
+    renderTimesheet();
+  }
+
+  function populateTimesheetJiraFilter(entries, resolveJiraItem) {
     const select = $("#timesheetJiraFilter");
     if (!select) return;
     const selectedValue = select.value || TIMESHEET_JIRA_FILTER_ALL;
-    const linkedJiraIds = new Set();
+    const linkedJiraItems = new Map();
     let hasUnassignedEntries = false;
-    readEntries().forEach((entry) => {
-      const jiraItem = getJiraItem(entry.jiraId);
-      if (jiraItem && jiraItem.id !== DUMMY_JIRA.id) linkedJiraIds.add(jiraItem.id);
+    entries.forEach((entry) => {
+      if (linkedJiraItems.has(entry.jiraId)) return;
+      const jiraItem = resolveJiraItem(entry.jiraId);
+      if (jiraItem && jiraItem.id !== DUMMY_JIRA.id) linkedJiraItems.set(jiraItem.id, jiraItem);
       else hasUnassignedEntries = true;
     });
 
@@ -4561,8 +4693,7 @@
       unassignedOption.textContent = "JIRA’sı olmayan eforlar";
       options.push(unassignedOption);
     }
-    window.JiraStore.list()
-      .filter((item) => linkedJiraIds.has(item.id))
+    Array.from(linkedJiraItems.values())
       .sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "tr", { numeric: true, sensitivity: "base" }))
       .forEach((item) => {
         const option = document.createElement("option");
@@ -4574,9 +4705,9 @@
     select.value = options.some((option) => option.value === selectedValue) ? selectedValue : TIMESHEET_JIRA_FILTER_ALL;
   }
 
-  function timesheetEntryMatchesJiraFilter(entry, filterValue) {
+  function timesheetEntryMatchesJiraFilter(entry, filterValue, resolveJiraItem) {
     if (!filterValue || filterValue === TIMESHEET_JIRA_FILTER_ALL) return true;
-    const jiraItem = getJiraItem(entry.jiraId);
+    const jiraItem = resolveJiraItem(entry.jiraId);
     const hasRealJira = Boolean(jiraItem && jiraItem.id !== DUMMY_JIRA.id);
     if (filterValue === TIMESHEET_JIRA_FILTER_UNASSIGNED) return !hasRealJira;
     return hasRealJira && jiraItem.id === filterValue;
@@ -4664,19 +4795,41 @@
   }
 
   function renderTimesheet() {
-    populateTimesheetJiraFilter();
+    const readOnly = Boolean(timesheetPerson);
+    const sourceEntries = readOnly ? timesheetPersonEntries : readEntries();
+    const jiraItems = readOnly ? new Map(sourceEntries.map((entry) => [entry.jiraId, entry.jiraItem])) : null;
+    const resolveJiraItem = readOnly ? (id) => jiraItems.get(id) : getJiraItem;
     const range = getTimesheetRange();
     const table = $("#timesheetTable");
     const head = table.querySelector("thead");
     const body = table.querySelector("tbody");
     const foot = table.querySelector("tfoot");
     head.replaceChildren(); body.replaceChildren(); foot.replaceChildren();
+    const emptyState = $("#timesheetEmpty");
+    const waitingForPerson = readOnly && Boolean(timesheetPersonLoadState);
+    $("#addTimesheetEffort").classList.toggle("hidden", readOnly);
+    $("#syncJiraWorklogs").classList.toggle("hidden", readOnly);
+    $("#refreshTimesheetPersonEfforts").classList.toggle("hidden", !readOnly);
+    $("#timesheetJiraSyncStatus").classList.toggle("hidden", readOnly);
+    $("#timesheetPersonStatus").classList.toggle("hidden", !readOnly || !range);
+    $("#timesheetJiraFilter").disabled = waitingForPerson;
+    if (!waitingForPerson) populateTimesheetJiraFilter(sourceEntries, resolveJiraItem);
     if (!range) {
       table.classList.add("hidden");
-      $("#timesheetEmpty").classList.remove("hidden");
+      emptyState.classList.remove("hidden");
+      emptyState.querySelector("h3").textContent = "Geçerli bir tarih aralığı seçin";
+      emptyState.querySelector("p").textContent = "Başlangıç ve bitiş tarihlerini kontrol edin.";
       $("#timesheetPeriodLabel").textContent = "Geçerli bir tarih aralığı seçin";
       $("#timesheetDayCount").textContent = "";
       $("#timesheetTotalHours").textContent = "0 sa";
+      return;
+    }
+    $("#timesheetPeriodLabel").textContent = `${dateFormatter.format(range.start)} – ${dateFormatter.format(range.end)}`;
+    if (waitingForPerson) {
+      table.classList.add("hidden");
+      emptyState.classList.add("hidden");
+      $("#timesheetDayCount").textContent = "";
+      $("#timesheetTotalHours").textContent = "—";
       return;
     }
 
@@ -4688,10 +4841,10 @@
     const startIso = isoFromDate(range.start);
     const endIso = isoFromDate(range.end);
     const selectedJiraFilter = $("#timesheetJiraFilter").value || TIMESHEET_JIRA_FILTER_ALL;
-    const filtered = readEntries().filter((entry) => entry.date >= startIso
+    const filtered = sourceEntries.filter((entry) => entry.date >= startIso
       && entry.date <= endIso
       && (includeWeekends || ![0, 6].includes(parseDate(entry.date).getDay()))
-      && timesheetEntryMatchesJiraFilter(entry, selectedJiraFilter));
+      && timesheetEntryMatchesJiraFilter(entry, selectedJiraFilter, resolveJiraItem));
     const onlyEffortDays = $("#onlyEffortDays").checked;
     const datesWithEffort = new Set(filtered.map((entry) => entry.date));
     const dates = onlyEffortDays
@@ -4700,7 +4853,7 @@
     const grouping = $("#timesheetGrouping").value;
     const groups = new Map();
     filtered.forEach((entry) => {
-      const jiraItem = getJiraItem(entry.jiraId);
+      const jiraItem = resolveJiraItem(entry.jiraId);
       const description = entry.task || entry.description || "";
       const hasRealJira = Boolean(jiraItem && jiraItem.id !== DUMMY_JIRA.id);
       const key = timesheetGroupKey(entry, jiraItem, grouping);
@@ -4789,15 +4942,23 @@
         const hours = row.days.get(iso) || 0;
         dayTotals.set(iso, (dayTotals.get(iso) || 0) + hours);
         const cell = tableCell("td", "", "hours-cell");
+        if ([0, 6].includes(date.getDay())) cell.classList.add("weekend");
+        tr.append(cell);
         const count = row.counts.get(iso) || 0;
+        const entriesForCell = hours ? row.entries.filter((entry) => entry.date === iso) : [];
         if (hours) {
-          const effortButton = document.createElement("button");
-          effortButton.type = "button";
-          effortButton.className = "timesheet-effort-button";
-          const entriesForCell = row.entries.filter((entry) => entry.date === iso);
           const effortDescription = entriesForCell
             .map((entry) => `${entry.task || entry.description || "Açıklama girilmedi"} (${formatHours(entry.hours)})`)
             .join("\n");
+          if (readOnly) {
+            const effort = tableCell("span", sheetHours(hours), "timesheet-readonly-hours timesheet-effort-hours");
+            effort.title = effortDescription;
+            cell.append(effort);
+            return;
+          }
+          const effortButton = document.createElement("button");
+          effortButton.type = "button";
+          effortButton.className = "timesheet-effort-button";
           const effortHours = document.createElement("span");
           effortHours.className = "timesheet-effort-hours";
           effortHours.textContent = sheetHours(hours);
@@ -4846,7 +5007,7 @@
           addAdditionalEffort.addEventListener("click", () => openEffortCreateModal(row.jiraId, iso));
           effortActions.append(effortButton, addAdditionalEffort);
           cell.append(effortActions);
-        } else {
+        } else if (!readOnly) {
           const addEffortButton = document.createElement("button");
           addEffortButton.type = "button";
           addEffortButton.className = "timesheet-empty-effort-button";
@@ -4863,8 +5024,6 @@
           cell.append(countLabel);
           cell.title = row.details.get(iso).join("\n");
         }
-        if ([0, 6].includes(date.getDay())) cell.classList.add("weekend");
-        tr.append(cell);
       });
       grandTotal += row.total;
       tr.append(tableCell("td", sheetHours(row.total), "row-total total-column"));
@@ -4891,7 +5050,6 @@
     foot.append(totalRow);
 
     table.classList.toggle("hidden", rows.length === 0);
-    const emptyState = $("#timesheetEmpty");
     emptyState.classList.toggle("hidden", rows.length > 0);
     if (!rows.length && selectedJiraFilter !== TIMESHEET_JIRA_FILTER_ALL) {
       const selectedLabel = $("#timesheetJiraFilter").selectedOptions[0]?.textContent || "Seçili JIRA maddesi";
@@ -4899,10 +5057,11 @@
       emptyState.querySelector("p").textContent = `${selectedLabel} için bu tarih aralığında kayıt bulunamadı.`;
     } else {
       emptyState.querySelector("h3").textContent = "Bu dönemde efor yok";
-      emptyState.querySelector("p").textContent = "Seçili tarih aralığı için kayıt bulunamadı.";
+      emptyState.querySelector("p").textContent = readOnly
+        ? `${timesheetPerson.fullName} için mevcut filtrelere uyan görünür JIRA eforu bulunamadı.`
+        : "Seçili tarih aralığı için kayıt bulunamadı.";
     }
     $("#timesheetTotalHours").textContent = formatHours(grandTotal);
-    $("#timesheetPeriodLabel").textContent = `${dateFormatter.format(range.start)} – ${dateFormatter.format(range.end)}`;
     $("#timesheetDayCount").textContent = `${dates.length} gün · ${rows.length} satır`;
   }
 
@@ -5493,7 +5652,11 @@
   }
 
   async function refreshSupabaseAccount(session = supabaseSession) {
+    const accountChanged = supabaseSession?.user?.id !== session?.user?.id;
     supabaseSession = session || null;
+    if (accountChanged && (timesheetPerson || $("#timesheetPersonButton").getAttribute("aria-expanded") === "true")) {
+      selectTimesheetPerson(null, false);
+    }
     const signedIn = Boolean(supabaseSession?.user);
     if (signedIn) {
       pendingVerificationEmail = "";
@@ -6044,6 +6207,7 @@
     setJiraCloudStatus("JIRA oturumu kapatılıyor…", "busy");
     try {
       await window.JiraCloudClient.signOutFromJira();
+      selectTimesheetPerson(null, false);
       await refreshJiraOAuthStatus();
       setJiraCloudStatus("JIRA oturumu kapatıldı.", "success");
     } catch (error) {
@@ -6418,32 +6582,48 @@
     $("#timesheetPeriodNavigation").classList.toggle("hidden", custom);
     $("#timesheetStartField").classList.toggle("hidden", !custom);
     $("#timesheetEndField").classList.toggle("hidden", !custom);
-    renderTimesheet();
+    refreshTimesheetPersonEfforts();
   }
 
+  $("#timesheetPersonButton").addEventListener("click", (event) => {
+    setTimesheetPersonPickerOpen(event.currentTarget.getAttribute("aria-expanded") !== "true");
+  });
+  $("#timesheetPersonSearch").addEventListener("input", scheduleTimesheetPersonSearch);
+  $("#timesheetPersonPicker").addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || $("#timesheetPersonDropdown").classList.contains("hidden")) return;
+    event.preventDefault();
+    setTimesheetPersonPickerOpen(false);
+    $("#timesheetPersonButton").focus();
+  });
+  document.addEventListener("click", (event) => {
+    if (!$("#timesheetPersonDropdown").classList.contains("hidden") && !$("#timesheetPersonPicker").contains(event.target)) {
+      setTimesheetPersonPickerOpen(false);
+    }
+  });
   $("#timesheetPeriod").addEventListener("change", updateTimesheetControls);
   $("#timesheetGrouping").addEventListener("change", renderTimesheet);
   $("#timesheetJiraFilter").addEventListener("change", renderTimesheet);
-  $("#timesheetReferenceDate").addEventListener("change", renderTimesheet);
-  $("#timesheetStartDate").addEventListener("change", renderTimesheet);
-  $("#timesheetEndDate").addEventListener("change", renderTimesheet);
+  $("#timesheetReferenceDate").addEventListener("change", refreshTimesheetPersonEfforts);
+  $("#timesheetStartDate").addEventListener("change", refreshTimesheetPersonEfforts);
+  $("#timesheetEndDate").addEventListener("change", refreshTimesheetPersonEfforts);
   $("#includeWeekends").addEventListener("change", renderTimesheet);
   $("#onlyEffortDays").addEventListener("change", renderTimesheet);
   $("#addTimesheetEffort").addEventListener("click", () => openEffortCreateModal(DUMMY_JIRA.id, isoToday()));
   $("#syncJiraWorklogs").addEventListener("click", syncTimesheetJiraWorklogs);
+  $("#refreshTimesheetPersonEfforts").addEventListener("click", refreshTimesheetPersonEfforts);
   $("#timesheetPrevious").addEventListener("click", () => {
     const reference = parseDate($("#timesheetReferenceDate").value || isoToday());
     if ($("#timesheetPeriod").value === "month") { reference.setDate(1); reference.setMonth(reference.getMonth() - 1); }
     else reference.setDate(reference.getDate() - 7);
     $("#timesheetReferenceDate").value = isoFromDate(reference);
-    renderTimesheet();
+    refreshTimesheetPersonEfforts();
   });
   $("#timesheetNext").addEventListener("click", () => {
     const reference = parseDate($("#timesheetReferenceDate").value || isoToday());
     if ($("#timesheetPeriod").value === "month") { reference.setDate(1); reference.setMonth(reference.getMonth() + 1); }
     else reference.setDate(reference.getDate() + 7);
     $("#timesheetReferenceDate").value = isoFromDate(reference);
-    renderTimesheet();
+    refreshTimesheetPersonEfforts();
   });
 
   fields.description.addEventListener("input", updateCount);
@@ -6632,7 +6812,6 @@
   try {
     window.CloudDataRuntime.setChangeHandler(queueCloudChange);
     window.SupabaseCloud.onAuthStateChange((event, session) => {
-      supabaseSession = session || null;
       if (event === "PASSWORD_RECOVERY") {
         $("#supabaseHeaderMenu").open = true;
         $("#supabaseRecoveryForm").classList.remove("hidden");
