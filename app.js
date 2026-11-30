@@ -366,35 +366,52 @@
       .some((value) => normalizeJiraSearch(value).includes(searchTerm));
   }
 
+  const RECENT_JIRA_LIMIT = 10;
   const FREQUENT_JIRA_LIMIT = 10;
   const FREQUENT_JIRA_WINDOW_DAYS = 90;
 
-  // Son dönemde en çok efor girilen JIRA maddeleri; hızlı giriş için seçicide en üste alınır.
-  function frequentJiraIds() {
+  function getEffortJiraRecommendations(items) {
     const since = isoFromDate(addDays(parseDate(isoToday()), -FREQUENT_JIRA_WINDOW_DAYS));
+    const availableIds = new Set(items.map((item) => item.id));
+    const latestByJira = new Map();
     const usage = new Map();
-    Array.from(readEntries() || []).forEach((entry) => {
-      if (!entry.jiraId || entry.jiraId === DUMMY_JIRA.id || String(entry.date || "") < since) return;
+    readEntries().forEach((entry) => {
+      if (entry.jiraId === DUMMY_JIRA.id || !availableIds.has(entry.jiraId)) return;
+
+      const createdAt = Date.parse(entry.createdAt);
+      if (Number.isFinite(createdAt) && createdAt > (latestByJira.get(entry.jiraId) ?? -Infinity)) {
+        latestByJira.set(entry.jiraId, createdAt);
+      }
+
+      if (!entry.date || entry.date < since) return;
       const current = usage.get(entry.jiraId) || { count: 0, lastDate: "" };
       current.count += 1;
       if (entry.date > current.lastDate) current.lastDate = entry.date;
       usage.set(entry.jiraId, current);
     });
-    return Array.from(usage.entries())
+    const recommendations = new Map();
+    Array.from(latestByJira.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, RECENT_JIRA_LIMIT)
+      .forEach(([id]) => recommendations.set(id, "recent"));
+
+    Array.from(usage.entries())
       .sort((a, b) => b[1].count - a[1].count || b[1].lastDate.localeCompare(a[1].lastDate))
       .slice(0, FREQUENT_JIRA_LIMIT)
-      .map(([id]) => id);
+      .forEach(([id]) => {
+        if (!recommendations.has(id)) recommendations.set(id, "frequent");
+      });
+    return recommendations;
   }
 
   function populateJiraSelect(select, includePrompt = false, searchValue = "", preferredValue = select.value) {
     const searchTerm = normalizeJiraSearch(searchValue);
     const allItems = window.JiraStore.list();
-    const frequentRank = new Map(frequentJiraIds().map((id, index) => [id, index]));
+    const recommendations = getEffortJiraRecommendations(allItems);
+    const recommendedRank = new Map(Array.from(recommendations.keys(), (id, index) => [id, index]));
     const matchingItems = allItems
       .filter((item) => jiraMatchesSearch(item, searchTerm))
-      .map((item, index) => ({ item, index }))
-      .sort((a, b) => (frequentRank.get(a.item.id) ?? Infinity) - (frequentRank.get(b.item.id) ?? Infinity) || a.index - b.index)
-      .map(({ item }) => item);
+      .sort((a, b) => (recommendedRank.get(a.id) ?? Infinity) - (recommendedRank.get(b.id) ?? Infinity));
     const selectedItem = preferredValue && preferredValue !== DUMMY_JIRA.id
       ? allItems.find((item) => item.id === preferredValue)
       : null;
@@ -408,21 +425,25 @@
       prompt.textContent = "JIRA maddesi seçin";
       options.push(prompt);
     }
-    if (!searchTerm || preferredValue === DUMMY_JIRA.id || jiraMatchesSearch(DUMMY_JIRA, searchTerm)) {
-      const dummyOption = document.createElement("option");
-      dummyOption.value = DUMMY_JIRA.id;
-      dummyOption.textContent = `${DUMMY_JIRA.name} — ${DUMMY_JIRA.description}`;
-      options.push(dummyOption);
-    }
+    const showDummy = !searchTerm || preferredValue === DUMMY_JIRA.id || jiraMatchesSearch(DUMMY_JIRA, searchTerm);
+    let dummyOption;
     visibleItems.forEach((item) => {
       const option = document.createElement("option");
       option.value = item.id;
+      option.dataset.recommendation = recommendations.get(item.id) || "";
       const retainedSelection = searchTerm && item.id === selectedItem?.id && !jiraMatchesSearch(item, searchTerm);
       option.textContent = `${retainedSelection ? "✓ " : ""}${item.name} — ${item.description}${retainedSelection ? " (seçili)" : ""}`;
       options.push(option);
     });
+    if (showDummy) {
+      dummyOption = document.createElement("option");
+      dummyOption.value = DUMMY_JIRA.id;
+      dummyOption.textContent = `${DUMMY_JIRA.name} — ${DUMMY_JIRA.description}`;
+      const firstNonRecent = options.findIndex((option) => option.value && option.dataset.recommendation !== "recent");
+      options.splice(firstNonRecent === -1 ? options.length : firstNonRecent, 0, dummyOption);
+    }
     select.replaceChildren(...options);
-    const fallbackValue = includePrompt ? "" : (options[0]?.value || "");
+    const fallbackValue = includePrompt ? "" : (dummyOption?.value || options[0]?.value || "");
     select.value = options.some((option) => option.value === preferredValue) ? preferredValue : fallbackValue;
     return { matchCount: matchingItems.length, totalCount: allItems.length, retainedSelection: Boolean(selectedItem && !jiraMatchesSearch(selectedItem, searchTerm)) };
   }
@@ -464,11 +485,11 @@
     summary.className = "jira-picker-option-summary";
     summary.textContent = item.description || "Summary bilgisi yok";
     button.append(key, summary);
-    if (options.frequent) {
-      button.classList.add("jira-picker-option-frequent");
+    if (options.recommendation) {
+      button.classList.add("jira-picker-option-recommended");
       const badge = document.createElement("span");
-      badge.className = "jira-picker-frequent-badge";
-      badge.textContent = "Sık kullanılan";
+      badge.className = "jira-picker-recommendation-badge";
+      badge.textContent = options.recommendation === "recent" ? "Son kullanılan" : "Sık kullanılan";
       button.append(badge);
     }
     if (options.remote) {
@@ -485,7 +506,6 @@
     const state = effortJiraPickerSearchState[kind];
     const localOptions = [...config.select.options].filter((option) => option.value);
     const localKeys = new Set();
-    const frequentIds = new Set(frequentJiraIds());
     config.list.replaceChildren();
     localOptions.forEach((option) => {
       const item = getJiraItem(option.value) || { id: option.value, name: option.textContent, description: "" };
@@ -493,7 +513,7 @@
       appendIntegratedJiraPickerOption(config.list, item, {
         value: option.value,
         selected: option.value === config.select.value,
-        frequent: frequentIds.has(option.value)
+        recommendation: option.dataset.recommendation
       });
     });
     state.remote
